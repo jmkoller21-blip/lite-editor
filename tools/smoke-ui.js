@@ -45,12 +45,10 @@ const check = (cond, name, detail) => (cond ? ok(name, detail) : bad(name, detai
     ok('new project opens the editor');
     await shot('02-empty-editor');
 
-    // ---- import (no native dialog on Linux, so the path box appears)
-    await page.click('#btn-import');
-    await page.waitForSelector('textarea[aria-label="File path"]');
-    await page.fill('textarea[aria-label="File path"]', path.join(mediaDir, 'clipA.mp4') + '\n' + path.join(mediaDir, 'clipB.mp4'));
-    await page.click('.modal footer .btn.primary');
-    await page.waitForSelector('#left-body .tile', { timeout: 20000 });
+    // ---- import: Linux uses the browser's file chooser, which the test answers with two files
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('#btn-import')]);
+    await chooser.setFiles([path.join(mediaDir, 'clipA.mp4'), path.join(mediaDir, 'clipB.mp4')]);
+    await page.waitForSelector('#left-body .tile', { timeout: 30000 });
     const tiles = await page.locator('#left-body .tile').count();
     check(tiles === 2, 'two media tiles after import', 'tiles=' + tiles);
     await shot('03-imported');

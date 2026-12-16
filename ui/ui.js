@@ -1,5 +1,5 @@
 // Small UI helpers: element builder, modal, toast, confirm, and file pickers.
-import { api } from './api.js';
+import { api, upload } from './api.js';
 
 // h('div', {class: 'x', onclick: fn, text: 'hi'}, child, child)
 export function h(tag, attrs = {}, ...kids) {
@@ -100,29 +100,40 @@ export function confirmBox(title, text, okLabel = 'OK', danger = false) {
   });
 }
 
-// Ask for text paths when the system file dialog is not available (browser preview, tests).
-function askPaths(title, multi) {
+// Used when the system file dialog is not available (Linux): the browser's own file chooser
+// opens, and each picked file is streamed to the engine, which returns a path it can read.
+function chooseFromBrowser(kind, multi) {
   return new Promise((resolve) => {
-    const ta = h('textarea', { rows: multi ? 4 : 1, style: 'width:100%;font-family:var(--font-mono)', 'aria-label': 'File path' });
-    let done = false;
-    openModal({
-      title,
-      body: [h('p', { class: 'muted', style: 'margin:0', text: 'A file picker is not available here. Type or paste a full file path' + (multi ? ' (one per line).' : '.') }), ta],
-      footer: [
-        { label: 'Cancel', onClick: () => { done = true; resolve([]); } },
-        { label: 'OK', kind: 'primary', onClick: () => { done = true; resolve(ta.value.split('\n').map((s) => s.trim()).filter(Boolean)); } },
-      ],
-      onClose: () => { if (!done) resolve([]); },
+    const input = h('input', { type: 'file', multiple: multi, accept: kind === 'srt' ? '.srt' : 'video/*,audio/*,image/*' });
+    input.style.display = 'none';
+    document.body.append(input);
+    const done = (paths) => { input.remove(); resolve(paths); };
+    input.addEventListener('cancel', () => done([]));
+    input.addEventListener('change', async () => {
+      const paths = [];
+      for (const f of Array.from(input.files || [])) {
+        toast('Copying ' + f.name + '…');
+        try {
+          paths.push(await upload(f, f.name, kind === 'srt' ? '' : 'import'));
+        } catch (e) {
+          toast(f.name + ': ' + e.message, 'error');
+        }
+      }
+      done(paths);
     });
+    input.click();
   });
 }
 
 export async function pickFiles({ title = 'Choose files', kind = 'media', multi = true } = {}) {
+  // Windows has a native dialog. Elsewhere the browser's own file chooser is used, and it must open
+  // straight from the click, so no round trip to the engine comes first.
+  if (!/Windows/.test(navigator.userAgent)) return chooseFromBrowser(kind, multi);
   try {
     const r = await api('pick_open', { title, kind, multi });
     return r.paths || [];
   } catch (e) {
-    if (String(e.message).includes('no_native_dialog')) return askPaths(title, multi);
+    if (String(e.message).includes('no_native_dialog')) return chooseFromBrowser(kind, multi);
     toast(e.message, 'error');
     return [];
   }

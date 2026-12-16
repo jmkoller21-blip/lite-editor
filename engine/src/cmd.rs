@@ -485,6 +485,36 @@ impl App {
         Ok(p)
     }
 
+    /// Streams a file the user picked in the browser to disk, then remembers it for media_import.
+    /// Only media types are accepted; the name is reduced to a plain file name.
+    pub fn save_import(&self, name: &str, body: &mut dyn std::io::Read, len: u64) -> Result<String, String> {
+        let base: String = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or("").chars().filter(|c| !c.is_control()).take(180).collect();
+        let base = base.trim().to_string();
+        let ext = Path::new(&base).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        const OK: [&str; 26] = ["mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "mts", "m2ts", "3gp", "mp3", "wav", "m4a", "aac", "ogg", "opus", "flac", "wma", "png", "jpg", "jpeg", "bmp"];
+        if base.is_empty() || !(OK.contains(&ext.as_str()) || ["webp", "tif", "tiff"].contains(&ext.as_str())) {
+            return Err(format!("{}: this file type cannot be imported", if base.is_empty() { "file" } else { &base }));
+        }
+        let dir = self.store.imports_dir().join(new_id());
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(&base);
+        let result = (|| -> Result<(), String> {
+            let mut out = std::fs::File::create(&file).map_err(|e| e.to_string())?;
+            let copied = std::io::copy(&mut std::io::Read::take(body, len), &mut out).map_err(|e| e.to_string())?;
+            if copied != len {
+                return Err("the upload was cut short".into());
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        let p = file.to_string_lossy().to_string();
+        self.allow(&p);
+        Ok(p)
+    }
+
     pub fn quiet_command(&self, name: &str) -> std::process::Command {
         let mut c = std::process::Command::new(name);
         c.stdin(Stdio::null());

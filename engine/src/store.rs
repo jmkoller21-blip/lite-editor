@@ -57,6 +57,10 @@ impl Store {
         self.root.join("recordings")
     }
 
+    pub fn imports_dir(&self) -> PathBuf {
+        self.root.join("imports")
+    }
+
     fn project_path(&self, id: &str) -> Result<PathBuf, String> {
         if !safe_id(id) {
             return Err("invalid project id".into());

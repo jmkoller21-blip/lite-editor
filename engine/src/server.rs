@@ -63,6 +63,9 @@ struct Req {
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
+    /// For /upload only: the open connection and how many body bytes are still to be read.
+    /// The body is streamed to disk by the handler so large videos are never held in memory.
+    pending: Option<(BufReader<TcpStream>, u64)>,
 }
 
 pub fn url_decode(s: &str) -> String {
@@ -131,12 +134,16 @@ fn read_request(stream: &mut TcpStream) -> Result<Req, String> {
         }
     }
     let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if method == "POST" && path == "/upload" {
+        // Streamed by the handler (see save_import); no size cap here, the handler checks the type.
+        return Ok(Req { method, path, query, headers, body: Vec::new(), pending: Some((reader, len as u64)) });
+    }
     if len > 256 * 1024 * 1024 {
         return Err("request too large".into());
     }
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body).map_err(|e| e.to_string())?;
-    Ok(Req { method, path: url_decode(&path), query, headers, body })
+    Ok(Req { method, path: url_decode(&path), query, headers, body, pending: None })
 }
 
 fn respond(stream: &mut TcpStream, code: u16, ctype: &str, extra: &[(&str, String)], body: &[u8]) -> std::io::Result<()> {
@@ -237,7 +244,18 @@ fn handle(mut stream: TcpStream, app: &Arc<App>, token: &str, port: u16) -> Resu
     }
     if req.method == "POST" && req.path == "/upload" {
         let name = req.query.get("name").cloned().unwrap_or_else(|| "voice.webm".into());
-        let body = match app.save_upload(&name, &req.body) {
+        let result = match req.pending {
+            Some((mut reader, len)) => {
+                if req.query.get("kind").map(|k| k == "import").unwrap_or(false) {
+                    app.save_import(&name, &mut reader, len)
+                } else {
+                    let mut body = vec![0u8; len as usize];
+                    reader.read_exact(&mut body).map_err(|e| e.to_string()).and_then(|_| app.save_upload(&name, &body))
+                }
+            }
+            None => Err("no file was sent".into()),
+        };
+        let body = match result {
             Ok(p) => Json::obj(vec![("ok", Json::Bool(true)), ("data", Json::obj(vec![("path", Json::s(&p))]))]),
             Err(e) => Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::s(&e))]),
         };

@@ -13,8 +13,10 @@ export async function api(cmd, args = {}) {
 
 export const fileUrl = (p) => '/file?p=' + encodeURIComponent(p);
 
-export async function upload(blob, name) {
-  const r = await fetch('/upload?name=' + encodeURIComponent(name), { method: 'POST', body: blob, credentials: 'same-origin' });
+// Sends a file to the engine as a raw body (streamed, not buffered). kind 'import' keeps it as media.
+export async function upload(blob, name, kind = '') {
+  const q = '/upload?name=' + encodeURIComponent(name) + (kind ? '&kind=' + encodeURIComponent(kind) : '');
+  const r = await fetch(q, { method: 'POST', body: blob, credentials: 'same-origin' });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Upload failed');
   return j.data.path;
