@@ -75,10 +75,16 @@ pub fn make_thumb(ff: &Ff, store: &Store, id: &str, path: &str, info: &MediaInfo
     if out.exists() {
         return true;
     }
-    let at = if info.kind == MediaKind::Video { (info.dur as f64 / US as f64 * 0.1).min(5.0) } else { 0.0 };
+    // A still picture must not get -ss: ffmpeg seeks a one-frame image past its only frame and writes nothing.
+    let mut args: Vec<String> = vec!["-y".into()];
+    if info.kind == MediaKind::Video {
+        let at = (info.dur as f64 / US as f64 * 0.1).min(5.0);
+        args.extend(["-ss".into(), format!("{:.3}", at)]);
+    }
+    args.extend(["-i".into(), path.into(), "-frames:v".into(), "1".into(), "-vf".into(), "scale=-2:96".into(), "-q:v".into(), "6".into()]);
     let st = ff
         .ffmpeg()
-        .args(["-y", "-ss", &format!("{:.3}", at), "-i", path, "-frames:v", "1", "-vf", "scale=-2:96", "-q:v", "6"])
+        .args(&args)
         .arg(&out)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
