@@ -3,6 +3,7 @@
 
 use engine::cmd::Paths;
 use std::path::{Path, PathBuf};
+use tauri::webview::NewWindowResponse;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Tauri can hand back `\\?\C:\...` paths on Windows; plain paths behave better with other tools.
@@ -45,6 +46,15 @@ fn main() {
             };
             let url = handle.url().parse().map_err(|_| "bad local address")?;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                // The detached monitor opens with window.open on the local engine address. Allow only that
+                // address; anything else opens nowhere in the app.
+                .on_new_window(|url, _features| {
+                    if url.host_str() == Some("127.0.0.1") {
+                        NewWindowResponse::Allow
+                    } else {
+                        NewWindowResponse::Deny
+                    }
+                })
                 .title("Lite Editor")
                 .inner_size(1360.0, 820.0)
                 .min_inner_size(1000.0, 620.0)
