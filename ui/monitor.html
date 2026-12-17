@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lite Editor monitor</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { height: 100%; margin: 0; background: #0b0c0f; overflow: hidden; }
+  #stagewrap { position: absolute; left: 0; right: 0; top: 0; bottom: 46px; }
+  #stage { pointer-events: none; }
+  #mon-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #15171c; color: #d8dbe3; font: 13px/1 system-ui, sans-serif; }
+  #mon-bar .grow { flex: 1; }
+  #mon-time { font-family: ui-monospace, monospace; min-width: 120px; }
+  #mon-status { color: #9aa0ad; }
+  #mon-bar button { background: #262a33; color: #e8eaf0; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+  #mon-bar button:hover { background: #323746; }
+  #mon-play { min-width: 74px; }
+</style>
+</head>
+<body>
+<div id="stagewrap"><div id="stage" aria-label="Preview"></div><div id="stage-hint" class="muted"></div></div>
+<div id="mon-bar">
+  <button id="mon-start" title="Go to start (Home)">Start</button>
+  <button id="mon-back" title="Back one frame (Left)">&#9664;</button>
+  <button id="mon-play" title="Play or pause (Space)">Play</button>
+  <button id="mon-fwd" title="Forward one frame (Right)">&#9654;</button>
+  <button id="mon-end" title="Go to end (End)">End</button>
+  <span id="mon-time">00:00.00</span>
+  <span class="grow"></span>
+  <span id="mon-status">Connecting to the editor…</span>
+</div>
+<script type="module" src="monitor.js"></script>
+</body>
+</html>

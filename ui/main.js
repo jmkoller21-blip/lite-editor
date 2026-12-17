@@ -8,6 +8,7 @@ import { initPreview, layoutStage, clearPreview, seek, togglePlay, stepFrames, p
 import { initTimeline, openTimeline, zoomBy, doSplit, toggleMarker } from './timeline.js';
 import { initProps } from './props.js';
 import { initPanels, renderPanel } from './panels.js';
+import { initMonitorLink } from './monitor-link.js';
 import { checkMedia } from './library.js';
 import { h, toast, openModal, confirmBox, pickSave, modalOpen } from './ui.js';
 
@@ -40,6 +41,7 @@ async function boot() {
   initTimeline();
   initProps();
   initPanels();
+  initMonitorLink();
   buildTransport();
   wire();
   await showHome();
