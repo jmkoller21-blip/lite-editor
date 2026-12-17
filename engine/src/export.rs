@@ -91,17 +91,50 @@ fn kf_expr(pts: &[crate::model::KfPt], tvar: &str, skip_s: f64) -> String {
 
 const CURVE_SEGS: i64 = 24;
 
+/// Value of a piecewise-linear speed curve at a normalized position `u` along the timeline (0..1).
+fn curve_value_at(k: &[(f64, f64)], mut u: f64) -> f64 {
+    u = u.clamp(0.0, 1.0);
+    if k.len() < 2 {
+        return 1.0;
+    }
+    for i in 1..k.len() {
+        if u <= k[i].0 {
+            let (u0, s0) = k[i - 1];
+            let (u1, s1) = k[i];
+            return if u1 == u0 { s1 } else { s0 + (s1 - s0) * ((u - u0) / (u1 - u0)) };
+        }
+    }
+    k[k.len() - 1].1
+}
+
+/// Effective playback speed for one clip under the whole-video speed curve. Samples the curve at the
+/// clip's start, middle and end so a clip straddling a speed change still gets a sensible speed.
+fn project_speed(p: &Project, c: &Clip) -> f64 {
+    let total = p.duration().max(1);
+    let k = match &p.speed_curve {
+        Some(k) if !k.is_empty() => k,
+        _ => return 1.0,
+    };
+    let mid = ((c.start + c.end()) / 2).max(c.start);
+    let s0 = curve_value_at(k, c.start as f64 / total as f64);
+    let s1 = curve_value_at(k, mid as f64 / total as f64);
+    let s2 = curve_value_at(k, c.end() as f64 / total as f64);
+    ((s0 + s1 + s2) / 3.0).clamp(0.1, 10.0)
+}
+
 /// A speed-curved clip cut into short pieces of constant speed: (source start, source end,
 /// timeline start, timeline length), all in seconds, source times relative to the input's start.
-fn curve_segs(c: &Clip, wn: &Win) -> Option<Vec<(f64, f64, f64, f64)>> {
+/// `gspeed` is the whole-video speed multiplier applied at this clip, stretching or shrinking the
+/// source time consumed per output second.
+fn curve_segs(c: &Clip, wn: &Win, gspeed: f64) -> Option<Vec<(f64, f64, f64, f64)>> {
     c.curve.as_ref()?;
-    let base = c.src_off(wn.skip);
+    let base = c.src_off(wn.skip) as f64 / 1e6;
     let mut v = Vec::new();
     for i in 0..CURVE_SEGS {
         let ta = wn.skip + wn.dur * i / CURVE_SEGS;
         let tb = wn.skip + wn.dur * (i + 1) / CURVE_SEGS;
-        let a = (c.src_off(ta) - base) as f64 / 1e6;
-        let b = ((c.src_off(tb) - base) as f64 / 1e6).max(a + 1e-6);
+        let mut a = (c.src_off(ta) as f64 / 1e6 - base) / gspeed;
+        let mut b = ((c.src_off(tb) as f64 / 1e6 - base) / gspeed).max(a + 1e-6);
         v.push((a, b, (ta - wn.skip) as f64 / 1e6, (tb - ta) as f64 / 1e6));
     }
     Some(v)
@@ -153,7 +186,7 @@ struct Win<'a> {
     trans: Option<&'a Transition>,
 }
 
-fn window<'a>(c: &'a Clip, tail: i64, t0: i64, t1: i64) -> Option<Win<'a>> {
+fn window<'a>(c: &'a Clip, tail: i64, t0: i64, t1: i64, gspeed: f64) -> Option<Win<'a>> {
     let vis_end = c.end() + tail;
     let s = c.start.max(t0);
     let e = vis_end.min(t1);
@@ -164,11 +197,14 @@ fn window<'a>(c: &'a Clip, tail: i64, t0: i64, t1: i64) -> Option<Win<'a>> {
     let content_end = c.end().min(t1);
     let dur = (content_end - s).max(0);
     let tail_left = (e - content_end.max(s)).max(0);
+    // `gspeed` stretches/shrinks the source time consumed per output second: a slower whole-video
+    // speed consumes more source per second of output.
+    let src_off = |tl: i64| -> i64 { (c.src_off(tl) as f64 / gspeed).round() as i64 };
     Some(Win {
         start: s - t0,
         dur,
-        src_in: c.src_in + c.src_off(skip),
-        src_len: c.src_off(skip + dur) - c.src_off(skip),
+        src_in: c.src_in + src_off(skip),
+        src_len: src_off(skip + dur) - src_off(skip),
         skip,
         tail: tail_left,
         trans: if skip == 0 { c.transition_in.as_ref() } else { None },
@@ -218,6 +254,8 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                         Some(m) => m,
                         None => continue,
                     };
+                    // whole-video speed multiplier applied at this clip
+                    let gspeed = project_speed(p, c);
                     // held-frame tail when the next adjacent clip has a transition-in
                     let tail = match track.clips.get(ci + 1) {
                         Some(n) if (n.start - c.end()).abs() < 2000 => {
@@ -226,7 +264,7 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                         _ => 0,
                     };
                     let tail = if m.kind == MediaKind::Audio { 0 } else { tail };
-                    let wn = match window(c, tail, t0, t1) {
+                    let wn = match window(c, tail, t0, t1, gspeed) {
                         Some(x) => x,
                         None => continue,
                     };
@@ -273,9 +311,9 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                             // one source frame, held for the whole clip
                             format!("setpts=PTS-STARTPTS,trim=end_frame=1,tpad=stop_mode=clone:stop_duration={}", secs(wn.dur))
                         } else {
-                            match curve_segs(c, &wn) {
+                            match curve_segs(c, &wn, gspeed) {
                                 Some(segs) => format!("setpts=PTS-STARTPTS,{}", curve_setpts(&segs)),
-                                None => format!("setpts=(PTS-STARTPTS)/{:.6}", c.speed),
+                                None => format!("setpts=(PTS-STARTPTS)/{:.6}", c.speed * gspeed),
                             }
                         };
                         let shape = if m.kind == MediaKind::Video || m.kind == MediaKind::Image { c.mask.as_ref() } else { None };
@@ -460,7 +498,7 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
 
                     // ---- audio chain
                     if m.has_audio && !track.muted && m.kind != MediaKind::Image && wn.dur > 0 && !c.freeze {
-                        audio_chain(&mut g, idx, c, &wn, &mut audio_labels);
+                        audio_chain(&mut g, idx, c, &wn, &mut audio_labels, gspeed);
                     }
                 }
             }
@@ -470,7 +508,8 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                         Some(m) if m.has_audio => m,
                         _ => continue,
                     };
-                    let wn = match window(c, 0, t0, t1) {
+                    let gspeed = project_speed(p, c);
+                    let wn = match window(c, 0, t0, t1, gspeed) {
                         Some(x) => x,
                         None => continue,
                     };
@@ -481,7 +520,7 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                     let src_len = wn.src_len;
                     inputs.extend(["-ss".into(), secs(wn.src_in), "-t".into(), secs(src_len + 100_000), "-i".into(), m.path.clone()]);
                     n_inputs += 1;
-                    audio_chain(&mut g, idx, c, &wn, &mut audio_labels);
+                    audio_chain(&mut g, idx, c, &wn, &mut audio_labels, gspeed);
                 }
             }
             TrackKind::Text => {
@@ -493,7 +532,7 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                         Some(t) if !t.content.trim().is_empty() => t,
                         _ => continue,
                     };
-                    let wn = match window(c, 0, t0, t1) {
+                    let wn = match window(c, 0, t0, t1, 1.0) {
                         Some(x) => x,
                         None => continue,
                     };
@@ -565,10 +604,10 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
     Ok(Plan { input_args: inputs, script: g, out_args, total_us: total, files })
 }
 
-fn audio_chain(g: &mut String, idx: usize, c: &Clip, wn: &Win, labels: &mut Vec<String>) {
+fn audio_chain(g: &mut String, idx: usize, c: &Clip, wn: &Win, labels: &mut Vec<String>, gspeed: f64) {
     let dur_s = wn.dur as f64 / 1e6;
     let mut f = String::new();
-    if let Some(segs) = curve_segs(c, wn) {
+    if let Some(segs) = curve_segs(c, wn, gspeed) {
         let n = segs.len();
         let _ = write!(f, "[{}:a]asetpts=PTS-STARTPTS,aresample=48000,asplit={}", idx, n);
         for i in 0..n {
@@ -587,7 +626,7 @@ fn audio_chain(g: &mut String, idx: usize, c: &Clip, wn: &Win, labels: &mut Vec<
         }
         let _ = write!(f, "concat=n={}:v=0:a=1,aformat=sample_fmts=fltp:channel_layouts=stereo,", n);
     } else {
-        let _ = write!(f, "[{}:a]asetpts=PTS-STARTPTS,{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,", idx, tempo_chain(c.speed));
+        let _ = write!(f, "[{}:a]asetpts=PTS-STARTPTS,{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,", idx, tempo_chain(c.speed * gspeed));
     }
     if !c.kf.volume.is_empty() {
         // animated volume: re-evaluated every frame, on the clip's own timeline

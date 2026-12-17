@@ -341,6 +341,10 @@ pub struct Project {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// Whole-video speed curve: (position along the timeline 0..1, speed multiplier), linear between
+    /// points. Multiplies every clip's playback speed, so the whole timeline can be slowed down or
+    /// sped up for cinematic slow-motion. None = play at each clip's own speed.
+    pub speed_curve: Option<Vec<(f64, f64)>>,
     pub tracks: Vec<Track>, // bottom to top
     pub media: HashMap<String, Media>,
 }
@@ -350,6 +354,10 @@ impl Project {
         let width = j.i64_or("width", 1920).clamp(16, 7680) as u32;
         let height = j.i64_or("height", 1080).clamp(16, 4320) as u32;
         let fps = j.f64_or("fps", 30.0).clamp(1.0, 120.0);
+        let speed_curve = match j.get("speed_curve") {
+            Some(c) => parse_curve(c),
+            None => None,
+        };
         let mut media = HashMap::new();
         for m in j.get("media").map(|m| m.as_arr()).unwrap_or(&[]) {
             let kind = match m.str_or("kind", "video").as_str() {
@@ -451,7 +459,7 @@ impl Project {
                 clips,
             });
         }
-        Ok(Project { name: j.str_or("name", "Untitled"), width, height, fps, tracks, media })
+        Ok(Project { name: j.str_or("name", "Untitled"), width, height, fps, speed_curve, tracks, media })
     }
 
     /// End of the last clip on any track.

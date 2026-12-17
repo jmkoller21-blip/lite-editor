@@ -64,11 +64,12 @@ export function trackLabel(tr) {
 let gesture = false;
 let gestureSnap = null;
 let last = { key: null, t: 0 };
-const snapshot = () => JSON.stringify({ tracks: S.doc.tracks, markers: S.doc.markers });
+const snapshot = () => JSON.stringify({ tracks: S.doc.tracks, markers: S.doc.markers, speed_curve: S.doc.speed_curve });
 function restore(s) {
   const o = JSON.parse(s);
   S.doc.tracks = o.tracks;
   S.doc.markers = o.markers || [];
+  S.doc.speed_curve = o.speed_curve || null;
   if (S.sel && !findClip(S.sel)) S.sel = null;
 }
 export function mutate(label, fn, opts = {}) {
@@ -358,6 +359,33 @@ export function normaliseCurve(k) {
   if (pts[0][0] > 0) pts.unshift([0, pts[0][1]]);
   if (pts[pts.length - 1][0] < 1) pts.push([1, pts[pts.length - 1][1]]);
   return pts;
+}
+// ---- whole-video speed curve --------------------------------------------------
+// S.doc.speed_curve = [[u, speed], ...]: u is the position along the whole timeline (0..1),
+// speed is a multiplier (0.1..10) applied to every clip at that point.
+export function projectCurvePts() {
+  const k = S.doc && S.doc.speed_curve;
+  return k && k.length >= 2 ? k : null;
+}
+// the whole-video speed multiplier at timeline time t (microseconds)
+export function projectSpeedAt(t) {
+  const k = projectCurvePts();
+  if (!k) return 1;
+  const d = duration();
+  if (d <= 0) return 1;
+  const u = clamp(t / d, 0, 1);
+  if (u <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) {
+    if (u <= k[i][0]) {
+      const [u0, s0] = k[i - 1], [u1, s1] = k[i];
+      return u1 === u0 ? s1 : s0 + (s1 - s0) * ((u - u0) / (u1 - u0));
+    }
+  }
+  return k[k.length - 1][1];
+}
+export function setProjectSpeedCurve(pts) {
+  const k = normaliseCurve(pts);
+  mutate('Project speed curve', () => { S.doc.speed_curve = k; }, { source: 'prop' });
 }
 // set or clear the curve; the amount of source footage stays the same, so the clip gets longer or shorter
 export function setCurve(c, tr, k) {

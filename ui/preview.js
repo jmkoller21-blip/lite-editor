@@ -6,7 +6,7 @@ import { fileUrl } from './api.js';
 import { repairPreview } from './library.js';
 import {
   S, US, media, clipEnd, selected, findClip, clamp, mutate, beginGesture, endGesture, on, emit,
-  duration, clipKind, frameUs, curveSpeedAt, srcOffset, propAt, kfTrack,
+  duration, clipKind, frameUs, curveSpeedAt, srcOffset, propAt, kfTrack, projectSpeedAt,
 } from './state.js';
 
 const stage = document.getElementById('stage');
@@ -263,7 +263,7 @@ function syncMedia(e, c, t, playing, frozen) {
   }
   if (e.kind === 'image') return;
   const el = e.el;
-  const rate = clamp(c.curve ? curveSpeedAt(c, clamp((t - c.start) / c.dur, 0, 1)) : c.speed, 0.0625, 16);
+  const rate = clamp((c.curve ? curveSpeedAt(c, clamp((t - c.start) / c.dur, 0, 1)) : c.speed) * projectSpeedAt(t), 0.0625, 16);
   if (el.playbackRate !== rate) el.playbackRate = rate;
   const hold = frozen || !!c.freeze;
   const srcT = c.freeze ? c.in / US : frozen ? Math.max(0, (c.in + srcOffset(c, c.dur)) / US - 0.05) : Math.max(0, (c.in + srcOffset(c, t - c.start)) / US);

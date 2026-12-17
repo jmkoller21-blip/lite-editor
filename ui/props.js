@@ -5,6 +5,7 @@ import {
 } from './state.js';
 import { h } from './ui.js';
 import { speedCurveSection } from './speedcurve.js';
+import { projectSpeedCurveSection } from './projectspeed.js';
 import { MASK_SHAPES, defaultMask } from './maskshape.js';
 import { api, waitJob } from './api.js';
 import { toast } from './ui.js';
@@ -170,8 +171,11 @@ function render() {
   syncs = [];
   el.replaceChildren();
   if (!S.doc) return;
+  // Whole-video speed curve: always shown, independent of clip selection.
+  const curveBox = projectSpeedCurveSection(S.doc, () => { syncs.forEach((f) => f()); document.dispatchEvent(new Event('tlredraw')); });
+  syncs.push(() => curveBox.redraw());
   const f = selected();
-  if (!f) { el.append(projectInfo()); return; }
+  if (!f) { el.append(projectInfo(), sec('Speed curve (whole video)', curveBox)); return; }
   const { clip: c, track: tr } = f;
   const kind = clipKind(c, tr);
   const m = media(c.media);
@@ -284,6 +288,7 @@ function render() {
     h('div', { class: 'row', style: 'gap:8px' },
       h('button', { class: 'btn sm danger', text: 'Delete', onclick: () => deleteClip(c.id, false) }),
       h('button', { class: 'btn sm', text: 'Delete and close gap', onclick: () => deleteClip(c.id, true) }))));
+  el.append(sec('Speed curve (whole video)', curveBox));
 }
 
 function projectInfo() {
