@@ -393,6 +393,14 @@ pub fn plan(p: &Project, s: &Settings, t0: i64, t1: i64) -> Result<Plan, String>
                                 let wv = a.warmth * 0.18;
                                 let _ = write!(f, "format={},colorbalance=rs={:.4}:gs={:.4}:bs={:.4}:rm={:.4}:bm={:.4},", gbr_fmt, wv, wv * 0.25, -wv, wv * 0.6, -wv * 0.6);
                             }
+                            if !a.wheels_identity() {
+                                // colour wheels: lift / gamma / gain per channel, same formula as the preview
+                                let p = crate::model::wheel_params(&a.wheels);
+                                let ch = |k: usize| {
+                                    format!("clip(255*pow(clip(val/255*{:.5}+{:.5}*(1-val/255),0,1),{:.5}),0,255)", p[2][k], p[0][k], 1.0 / p[1][k])
+                                };
+                                let _ = write!(f, "format={},lutrgb=r='{}':g='{}':b='{}',", gbr_fmt, ch(0), ch(1), ch(2));
+                            }
                             if a.blur >= 0.5 {
                                 let r = (a.blur * k).clamp(1.0, 40.0);
                                 let _ = write!(f, "gblur=sigma={:.1}:steps=2,", (r / 1.5).max(0.5));

@@ -41,11 +41,39 @@ pub struct Adjust {
     pub hue: f64,        // degrees
     pub warmth: f64,     // -1..1 (cool..warm)
     pub blur: f64,       // pixels at project resolution
+    pub wheels: [Wheel; 3], // lift (shadows), gamma (midtones), gain (highlights)
+}
+
+/// One colour wheel: where the puck sits (hue in degrees, sat 0..1) and a master level (-1..1).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Wheel {
+    pub hue: f64,
+    pub sat: f64,
+    pub lum: f64,
+}
+
+/// Per-channel wheel values for R, G, B: lift offset, gamma exponent multiplier, gain multiplier.
+/// The preview (ui/preview.js wheelFilter) uses the same formulas, so both show the same grade.
+pub fn wheel_params(w: &[Wheel; 3]) -> [[f64; 3]; 3] {
+    let mut out = [[0.0; 3]; 3];
+    for (i, wh) in w.iter().enumerate() {
+        let th = wh.hue.to_radians();
+        for k in 0..3 {
+            let tint = wh.sat * (th - k as f64 * std::f64::consts::TAU / 3.0).cos();
+            let v = (wh.lum + tint).clamp(-1.0, 1.0);
+            out[i][k] = match i {
+                0 => 0.2 * v,                    // lift: offset applied to shadows
+                1 => (1.0 + 0.5 * v).max(0.2),   // gamma: midtone curve
+                _ => (1.0 + 0.5 * v).max(0.1),   // gain: highlight multiplier
+            };
+        }
+    }
+    out
 }
 
 impl Default for Adjust {
     fn default() -> Self {
-        Adjust { brightness: 0.0, contrast: 1.0, saturation: 1.0, hue: 0.0, warmth: 0.0, blur: 0.0 }
+        Adjust { brightness: 0.0, contrast: 1.0, saturation: 1.0, hue: 0.0, warmth: 0.0, blur: 0.0, wheels: [Wheel::default(); 3] }
     }
 }
 
@@ -57,6 +85,11 @@ impl Adjust {
             && self.hue.abs() < 0.01
             && self.warmth.abs() < 0.001
             && self.blur < 0.01
+            && self.wheels_identity()
+    }
+
+    pub fn wheels_identity(&self) -> bool {
+        self.wheels.iter().all(|w| w.sat.abs() < 0.001 && w.lum.abs() < 0.001)
     }
 }
 
@@ -392,6 +425,7 @@ impl Project {
                         hue: a.f64_or("hue", 0.0).clamp(-180.0, 180.0),
                         warmth: a.f64_or("warmth", 0.0).clamp(-1.0, 1.0),
                         blur: a.f64_or("blur", 0.0).clamp(0.0, 60.0),
+                        wheels: parse_wheels(a.get("wheels")),
                     },
                     None => Adjust::default(),
                 };
@@ -457,4 +491,20 @@ impl Project {
     pub fn duration(&self) -> i64 {
         self.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.end()).max().unwrap_or(0)
     }
+}
+
+fn parse_wheels(v: Option<&Json>) -> [Wheel; 3] {
+    let mut out = [Wheel::default(); 3];
+    if let Some(v) = v {
+        for (i, key) in ["lift", "gamma", "gain"].iter().enumerate() {
+            if let Some(w) = v.get(key) {
+                out[i] = Wheel {
+                    hue: w.f64_or("hue", 0.0).rem_euclid(360.0),
+                    sat: w.f64_or("sat", 0.0).clamp(0.0, 1.0),
+                    lum: w.f64_or("lum", 0.0).clamp(-1.0, 1.0),
+                };
+            }
+        }
+    }
+    out
 }

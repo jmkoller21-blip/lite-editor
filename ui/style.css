@@ -167,3 +167,13 @@ button.kf:hover { background: var(--c-surface-2); }
 .prow.kfrow { grid-template-columns: 78px 1fr 58px 22px; }
 
 .btn.sm.on { background: var(--c-accent); color: var(--c-on-accent, #0b0d12); }
+
+/* colour wheels */
+.wheels { display: flex; flex-direction: column; gap: var(--sp-4); }
+.wheel-cell { display: flex; flex-direction: column; gap: var(--sp-2); }
+.wheel-cell .prow { grid-template-columns: 56px 1fr 58px; }
+.wheel-label { font-size: var(--fs-sm); color: var(--c-text-muted); text-align: center; font-weight: 600; }
+.wheel { position: relative; width: 96px; height: 96px; margin: 0 auto; border-radius: 50%; cursor: crosshair; touch-action: none;
+  background: radial-gradient(circle, #808080 0%, rgba(128,128,128,0) 70%), conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.4); }
+.puck { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000; pointer-events: none; }

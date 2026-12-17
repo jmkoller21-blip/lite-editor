@@ -2,6 +2,7 @@
 import {
   S, US, on, mutate, selected, media, clipKind, setSpeed, deleteClip, duration, clamp, defaultAdj, fmtDur,
   propAt, kfTrack, hasKfAt, setPropAt, toggleKf, dropKf, EASES, easeAt, setEaseAt, detachAudio, freezeFrame,
+  defaultWheels,
 } from './state.js';
 import { h } from './ui.js';
 import { speedCurveSection } from './speedcurve.js';
@@ -265,6 +266,8 @@ function render() {
       slider('Blur', () => adj().blur, (v) => { adj().blur = v; }, { min: 0, max: 40, step: 0.5, def: 0 }),
       h('div', { class: 'prow two' }, h('span', {}), reset)));
 
+    el.append(sec('Colour wheels', colourWheels(c)));
+
     const sel = h('select', { class: 'field', 'aria-label': 'Transition' }, TRANSITIONS.map((t) => h('option', { value: t.id, text: t.label })));
     sel.value = c.transition_in ? c.transition_in.kind : '';
     sel.addEventListener('change', () => {
@@ -299,3 +302,44 @@ function projectInfo() {
 }
 
 export { render as renderProps };
+
+// Lift / Gamma / Gain colour wheels (like the grading wheels in Premiere). Drag the puck to pick a
+// colour, the slider under each wheel sets its master level, double-click a wheel to clear its colour.
+function colourWheels(c) {
+  const ws = () => {
+    const a = (c.adj ||= defaultAdj());
+    return (a.wheels ||= defaultWheels());
+  };
+  const place = (key, puck) => {
+    const w = ws()[key];
+    const r = w.sat * 45;
+    const th = (w.hue * Math.PI) / 180;
+    puck.style.left = 50 + r * Math.cos(th) + '%';
+    puck.style.top = 50 - r * Math.sin(th) + '%';
+  };
+  const wheel = (key, label) => {
+    const puck = h('div', { class: 'puck' });
+    const disc = h('div', { class: 'wheel', title: 'Drag to pick the ' + label.toLowerCase() + ' colour. Double-click to clear it.' }, puck);
+    const setFrom = (e) => {
+      const rect = disc.getBoundingClientRect();
+      const dx = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+      const dy = -(e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+      const sat = Math.min(1, Math.hypot(dx, dy));
+      let hue = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (hue < 0) hue += 360;
+      mutate(label + ' colour', () => { const w = ws()[key]; w.sat = sat; w.hue = hue; }, { coalesce: 'wheel:' + key, source: 'prop' });
+      place(key, puck);
+    };
+    disc.addEventListener('pointerdown', (e) => { disc.setPointerCapture(e.pointerId); setFrom(e); });
+    disc.addEventListener('pointermove', (e) => { if (disc.hasPointerCapture(e.pointerId)) setFrom(e); });
+    disc.addEventListener('dblclick', () => {
+      mutate(label + ' colour cleared', () => { const w = ws()[key]; w.sat = 0; w.hue = 0; });
+      place(key, puck);
+    });
+    place(key, puck);
+    const lum = slider('Level', () => ws()[key].lum, (v) => { ws()[key].lum = v; }, { min: -1, max: 1, step: 0.01, def: 0 });
+    return h('div', { class: 'wheel-cell' }, h('div', { class: 'wheel-label', text: label }), disc, lum);
+  };
+  const reset = h('button', { class: 'btn sm', type: 'button', text: 'Reset wheels', onclick: () => { mutate('Reset colour wheels', () => { c.adj.wheels = defaultWheels(); }); } });
+  return [h('div', { class: 'wheels' }, wheel('lift', 'Lift'), wheel('gamma', 'Gamma'), wheel('gain', 'Gain')), h('div', { class: 'prow two' }, h('span', {}), reset)];
+}

@@ -161,6 +161,53 @@ export function clearPreview() {
   if (msg) msg.hidden = true;
 }
 
+// Colour wheels: the same formulas as engine/src/model.rs wheel_params, drawn as an SVG transfer
+// function (sRGB, so it matches the export). lift = shadows, gamma = midtones, gain = highlights.
+const WHEEL_KEYS = ['lift', 'gamma', 'gain'];
+const wheelIds = new Map();
+let wheelDefs = null;
+function wheelsActive(ws) {
+  return !!ws && WHEEL_KEYS.some((k) => ws[k] && (Math.abs(ws[k].sat || 0) > 0.001 || Math.abs(ws[k].lum || 0) > 0.001));
+}
+function wheelParams(ws) {
+  return WHEEL_KEYS.map((key, i) => [0, 1, 2].map((ch) => {
+    const w = ws[key] || {};
+    const th = ((w.hue || 0) * Math.PI) / 180;
+    const tint = (w.sat || 0) * Math.cos(th - (ch * 2 * Math.PI) / 3);
+    const v = Math.min(1, Math.max(-1, (w.lum || 0) + tint));
+    return i === 0 ? 0.2 * v : Math.max(i === 1 ? 0.2 : 0.1, 1 + 0.5 * v);
+  }));
+}
+function wheelFilter(ws) {
+  const key = JSON.stringify(WHEEL_KEYS.map((k) => [ws[k]?.hue, ws[k]?.sat, ws[k]?.lum]));
+  if (wheelIds.has(key)) return wheelIds.get(key);
+  if (!wheelDefs) {
+    wheelDefs = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    wheelDefs.setAttribute('width', '0');
+    wheelDefs.setAttribute('height', '0');
+    wheelDefs.style.position = 'absolute';
+    document.body.append(wheelDefs);
+  }
+  const id = 'wheel' + wheelIds.size;
+  const p = wheelParams(ws);
+  const N = 32;
+  const table = (ch) => {
+    const vals = [];
+    for (let i = 0; i < N; i++) {
+      const x = i / (N - 1);
+      const y = Math.min(1, Math.max(0, x * p[2][ch] + p[0][ch] * (1 - x)));
+      vals.push(Math.pow(y, 1 / p[1][ch]).toFixed(4));
+    }
+    return vals.join(' ');
+  };
+  wheelDefs.insertAdjacentHTML('beforeend',
+    `<filter id="${id}" color-interpolation-filters="sRGB"><feComponentTransfer>` +
+    `<feFuncR type="table" tableValues="${table(0)}"/><feFuncG type="table" tableValues="${table(1)}"/><feFuncB type="table" tableValues="${table(2)}"/>` +
+    `</feComponentTransfer></filter>`);
+  wheelIds.set(key, id);
+  return id;
+}
+
 function cssFilter(a, k) {
   if (!a) return '';
   const f = [];
@@ -170,6 +217,7 @@ function cssFilter(a, k) {
   if (Math.abs(a.hue || 0) > 0.01) f.push(`hue-rotate(${a.hue}deg)`);
   if ((a.warmth || 0) > 0.01) f.push(`sepia(${(a.warmth * 0.35).toFixed(3)})`);
   if ((a.warmth || 0) < -0.01) f.push(`hue-rotate(${(a.warmth * 14).toFixed(1)}deg)`);
+  if (wheelsActive(a.wheels)) f.push(`url(#${wheelFilter(a.wheels)})`);
   if ((a.blur || 0) >= 0.5) f.push(`blur(${(a.blur * k).toFixed(2)}px)`);
   return f.join(' ');
 }

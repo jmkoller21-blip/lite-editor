@@ -436,3 +436,22 @@ fn keyframes_for_volume_colour_and_mask() {
     assert!(l0.0 > 180 && r0.0 < 60, "mask: window on the left at the start, got {:?} / {:?}", l0, r0);
     assert!(r1.0 > 180 && l1.0 < 60, "mask: window on the right at the end, got {:?} / {:?}", l1, r1);
 }
+
+#[test]
+fn colour_wheels_grade_shadows_and_gain_highlights() {
+    let ff = Ff::locate();
+    assert!(ff.available());
+    let dir = work();
+    // Grey, then a red lift wheel (sat 1, hue 0): red lifts the shadows more than green does.
+    let grey = gen(&dir, "wheels_grey.mp4", "color=c=gray", 2, false);
+    let p = one_clip_project(&grey, false, r#""adj":{"brightness":0,"contrast":1,"saturation":1,"hue":0,"warmth":0,"blur":0,"wheels":{"lift":{"hue":0,"sat":1,"lum":0}}}"#);
+    let out = run_export(&p, &dir, "wheels_lift", false).unwrap_or_else(|e| panic!("colour wheel export failed: {}", e));
+    let px = pixel(&out, 1.0, 320, 180);
+    assert!(px.0 as i32 - px.1 as i32 > 25, "lift wheel: red above green in the shadows, got {:?}", px);
+
+    // Gain down on all channels (lum -1): the highlights get darker.
+    let p = one_clip_project(&grey, false, r#""adj":{"brightness":0,"contrast":1,"saturation":1,"hue":0,"warmth":0,"blur":0,"wheels":{"gain":{"hue":0,"sat":0,"lum":-1}}}"#);
+    let out = run_export(&p, &dir, "wheels_gain", false).unwrap_or_else(|e| panic!("gain wheel export failed: {}", e));
+    let px = pixel(&out, 1.0, 320, 180);
+    assert!(px.0 < 100 && px.1 < 100 && px.2 < 100, "gain wheel: grey got darker, got {:?}", px);
+}

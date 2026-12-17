@@ -159,7 +159,8 @@ export function neighbours(tr, c) {
   }
   return { prevEnd, nextStart };
 }
-export function defaultAdj() { return { brightness: 0, contrast: 1, saturation: 1, hue: 0, warmth: 0, blur: 0 }; }
+export function defaultWheels() { return { lift: { hue: 0, sat: 0, lum: 0 }, gamma: { hue: 0, sat: 0, lum: 0 }, gain: { hue: 0, sat: 0, lum: 0 } }; }
+export function defaultAdj() { return { brightness: 0, contrast: 1, saturation: 1, hue: 0, warmth: 0, blur: 0, wheels: defaultWheels() }; }
 export function newClip(m, start) {
   const dur = m.kind === 'image' ? 5 * US : m.dur;
   return {

@@ -246,7 +246,7 @@ const check = (cond, name, detail) => (cond ? ok(name, detail) : bad(name, detai
     // rows top-down: text, video 2, video 1, audio 1 -> video 1 is row index 2
     await page.mouse.click(box.x + 150, box.y + 24 + 2 * 44 + 22);
     await page.waitForTimeout(250);
-    check(await page.locator('#props .sec h4', { hasText: 'Colour' }).count() === 1, 'clicking a clip selects it (colour section visible)');
+    check(await page.locator('#props .sec h4', { hasText: /^Colour$/ }).count() === 1, 'clicking a clip selects it (colour section visible)');
     await page.click('#tab-trans');
     await page.locator('#left-body .tile', { hasText: 'Dissolve' }).click();
     await page.click('#tab-filters');
@@ -256,6 +256,32 @@ const check = (cond, name, detail) => (cond ? ok(name, detail) : bad(name, detai
     const vclip = doc.tracks.flatMap((t) => t.clips).find((c) => c.media && c.transition_in);
     check(!!vclip && vclip.transition_in.kind === 'dissolve', 'transition applied');
     check(!!vclip && vclip.adj && vclip.adj.saturation === 0, 'filter applied (mono sets saturation to 0)');
+
+    // ---- colour wheels: drag the lift wheel, check the saved values and that the preview applies a filter
+    await page.evaluate(async () => {
+      const m = await import('/state.js');
+      const c = m.S.doc.tracks.flatMap((t) => t.clips).find((x) => x.media && x.dur > 1.5e6);
+      m.S.sel = c.id; m.emit('select');
+    });
+    await page.waitForTimeout(200);
+    const wheel = page.locator('.wheel').first();
+    await wheel.scrollIntoViewIfNeeded();
+    const wbox = await wheel.boundingBox();
+    await page.mouse.move(wbox.x + wbox.width / 2, wbox.y + wbox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wbox.x + wbox.width * 0.95, wbox.y + wbox.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    doc = await saved(page, apiCall);
+    const wclip = doc.tracks.flatMap((t) => t.clips).find((c) => c.media && c.adj && c.adj.wheels && c.adj.wheels.lift.sat > 0.5);
+    check(!!wclip && Math.abs(wclip.adj.wheels.lift.hue) < 5, 'lift wheel saved (red)', JSON.stringify(wclip ? wclip.adj.wheels.lift : null));
+    const applied = await page.evaluate(async () => {
+      const m = await import('/state.js');
+      const el = document.querySelector('#stagewrap video, #stagewrap canvas, #stagewrap img');
+      const layer = document.querySelector('#stagewrap [style*="filter"]');
+      return { filter: layer ? layer.style.filter : '' };
+    });
+    check(/url\("?#wheel/.test(applied.filter), 'preview applies the colour wheel filter', applied.filter);
     await shot('06-transition-filter');
 
     // ---- stock library
